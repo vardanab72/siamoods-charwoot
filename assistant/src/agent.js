@@ -50,7 +50,21 @@ function channelName(channel) {
   return 'WEBSITE';
 }
 
-function contextBlock({ channel, customerName, introduced }) {
+// Website chat: the page the customer opened the chat on (Chatwoot "referer").
+function pageLine(page) {
+  let u;
+  try { u = new URL(page); } catch { return ''; }
+  if (!/(^|\.)siamoods\.com$/.test(u.hostname)) return '';
+  const path = u.pathname.replace(/^\/(en|ru)(?=\/|$)/, '') || '/';
+  let kind = '';
+  if (/^\/checkout\/?$/.test(path)) kind = 'the CHECKOUT page (placing an order right now)';
+  else if (/^\/cart\/?$/.test(path)) kind = 'the CART page (has chosen pieces, deciding to order)';
+  else if (path.startsWith('/product/')) kind = 'a PRODUCT page';
+  else if (path.startsWith('/store')) kind = 'the catalog';
+  return `PAGE: the customer started this chat on ${kind || 'the website'} — ${u.origin}${u.pathname}${u.search}`;
+}
+
+function contextBlock({ channel, customerName, introduced, page }) {
   const now = new Date();
   const time = new Intl.DateTimeFormat('en-GB', {
     timeZone: config.timezone,
@@ -60,6 +74,7 @@ function contextBlock({ channel, customerName, introduced }) {
   return [
     `CURRENT TIME (Yerevan): ${time}. Human consultants are ${humansOnline(now) ? 'ONLINE now' : 'OFFLINE now (back Monday–Saturday from 10:00)'}.`,
     `CHANNEL: ${channelName(channel)}.`,
+    page ? pageLine(page) : '',
     customerName ? `CUSTOMER NAME (may be a username, use only if it looks like a real first name): ${customerName}` : '',
     introduced ? 'You have ALREADY introduced yourself in this conversation.' : 'This is your FIRST reply in this conversation — introduce yourself briefly.',
   ]
@@ -131,7 +146,7 @@ async function imageBlock(url) {
   }
 }
 
-export async function respond({ conversationId, channel, customerName, images }) {
+export async function respond({ conversationId, channel, customerName, page, images }) {
   const state = store.load(conversationId);
   // A follow-up like "price?" right after a photo/shared post still needs that picture.
   let urls = images || [];
@@ -144,7 +159,7 @@ export async function respond({ conversationId, channel, customerName, images })
 
   const system = [
     { type: 'text', text: await systemPrompt(), cache_control: { type: 'ephemeral' } },
-    { type: 'text', text: contextBlock({ channel, customerName, introduced: state.introduced }) },
+    { type: 'text', text: contextBlock({ channel, customerName, page, introduced: state.introduced }) },
   ];
 
   const isWebsite = channelName(channel) === 'WEBSITE';

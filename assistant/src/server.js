@@ -216,7 +216,7 @@ async function handleEvent(ev) {
 
   schedule(
     conversationId,
-    { channel: conv.channel, customerName: ev.sender?.name || conv.meta?.sender?.name },
+    { channel: conv.channel, customerName: ev.sender?.name || conv.meta?.sender?.name, page: conv.additional_attributes?.referer },
     images,
   );
 }
