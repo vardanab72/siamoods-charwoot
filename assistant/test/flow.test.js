@@ -283,4 +283,28 @@ test('story mention gets no AI reply', async () => {
   assert.match(store.load(101).history.at(-1).text, /tagged @siamoods/);
 });
 
+
+test('duplicate conversations from one burst are merged into the newer one', async () => {
+  const servers = process._getActiveHandles().filter((h) => h.constructor?.name === 'Server');
+  const server = servers.find((s) => s.address && s.address());
+  const base = { message_type: 'incoming', private: false, sender: { type: 'contact', id: 4884 }, account: { id: 2 } };
+  // Chatwoot opened #301 for the shared post and #302 for the text, 2 s apart (events may arrive in any order)
+  await post(server, { ...base, event: 'message_created', id: 7001, content: 'Բարև ձեզ։ Կասե՞ք արժեքը',
+    conversation: { id: 302, status: 'pending', channel: 'Channel::Instagram', inbox_id: 2 } });
+  await post(server, { ...base, event: 'message_created', id: 7002, content: 'Shared post',
+    attachments: [{ file_type: 'ig_post', content_type: 'image/jpeg', data_url: 'https://lookaside.fbsbx.com/ig_messaging_cdn/?asset_id=17999756918938883&signature=x' }],
+    conversation: { id: 301, status: 'pending', channel: 'Channel::Instagram', inbox_id: 2 } });
+  await wait(300);
+  const kept = store.load(302);
+  assert.match(kept.history.map((h) => h.text).join('\n'), /Կասե՞ք արժեքը[\s\S]*Instagram post/);
+  assert.equal(store.load(301).mergedInto, 302);
+  assert.ok(calls.some((c) => c.url.includes('/conversations/301/toggle_status') && c.body?.status === 'resolved'));
+  assert.ok(calls.some((c) => c.url.includes('/conversations/301/messages') && c.body?.private === true && /#302/.test(c.body.content)));
+  // a later event on the duplicate is routed to the kept conversation
+  await post(server, { ...base, event: 'message_created', id: 7003, content: 'Բարի',
+    conversation: { id: 301, status: 'resolved', channel: 'Channel::Instagram', inbox_id: 2 } });
+  await wait(100);
+  assert.match(store.load(302).history.map((h) => h.text).join('\n'), /Բարի/);
+});
+
 test('exit', () => { setTimeout(() => process.exit(0), 50); });

@@ -63,6 +63,10 @@ export const chatwoot = {
     return call('POST', `/conversations/${conversationId}/toggle_status`, { status: 'open' });
   },
 
+  resolve(conversationId) {
+    return call('POST', `/conversations/${conversationId}/toggle_status`, { status: 'resolved' });
+  },
+
   async addLabels(conversationId, labels) {
     const current = await call('GET', `/conversations/${conversationId}/labels`).catch(() => ({ payload: [] }));
     const merged = [...new Set([...(current?.payload || []), ...labels])];

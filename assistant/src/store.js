@@ -44,6 +44,33 @@ export function update(id, patch) {
   return s;
 }
 
+// Chatwoot opened two conversations for one burst of messages: fold `fromId`'s state into `toId`.
+export function mergeInto(fromId, toId) {
+  const a = load(fromId);
+  const b = load(toId);
+  const history = [...a.history, ...b.history].sort((x, y) => (x.at || 0) - (y.at || 0));
+  const merged = [];
+  for (const h of history) {
+    const last = merged[merged.length - 1];
+    if (last && last.role === h.role) {
+      last.text += `\n${h.text}`;
+      last.lastAt = Math.max(last.lastAt || last.at || 0, h.lastAt || h.at || 0);
+    } else merged.push({ ...h });
+  }
+  const newer = (x, y) => ((x?.at || 0) >= (y?.at || 0) ? x : y);
+  save(toId, {
+    ...a,
+    ...b,
+    history: merged,
+    introduced: Boolean(a.introduced || b.introduced),
+    mutedUntil: Math.max(a.mutedUntil || 0, b.mutedUntil || 0),
+    lastUserAt: Math.max(a.lastUserAt || 0, b.lastUserAt || 0),
+    lastReplyAt: Math.max(a.lastReplyAt || 0, b.lastReplyAt || 0),
+    recentImages: newer(a.recentImages, b.recentImages),
+  });
+  save(fromId, { ...a, mergedInto: Number(toId) });
+}
+
 // Remove conversation files untouched for 60 days
 export function cleanup() {
   const cutoff = Date.now() - 60 * 24 * 3600 * 1000;

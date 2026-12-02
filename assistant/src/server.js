@@ -50,6 +50,32 @@ function firstTime(id) {
 }
 
 const timers = new Map(); // conversationId -> { timer, images, meta }
+
+// Chatwoot sometimes opens TWO conversations when a new customer sends a burst of messages
+// (parallel jobs both find no open conversation). Instagram/Facebook inboxes are "one conversation
+// per contact": Chatwoot routes later messages to the NEWEST one, so we keep the newer conversation,
+// fold the older one into it and resolve the older one.
+const DUP_WINDOW_MS = 90 * 1000;
+const freshByContact = new Map(); // `${inbox}:${contact}` -> { id, at }
+const redirects = new Map(); // duplicate conversationId -> kept conversationId
+
+function mergeDuplicate(dupId, keepId) {
+  redirects.set(dupId, keepId);
+  if (redirects.size > 2000) redirects.delete(redirects.keys().next().value);
+  const pending = timers.get(dupId);
+  if (pending) {
+    clearTimeout(pending.timer);
+    timers.delete(dupId);
+  }
+  store.mergeInto(dupId, keepId);
+  log.info('duplicate conversation merged', { dupId, keepId });
+  (async () => {
+    await chatwoot.sendPrivateNote(dupId, `🤖 Կրկնօրինակ զրույց․ Chatwoot-ը միաժամանակ բացել էր երկու զրույց նույն հաճախորդի համար։ Շարունակությունը՝ #${keepId}`);
+    await chatwoot.resolve(dupId);
+    await chatwoot.sendPrivateNote(keepId, `🤖 Հաճախորդի հաղորդագրությունների մի մասը եկել էր #${dupId} զրույցում (կրկնօրինակ, փակված է)։ AI օգնականը պատասխանում է այստեղ՝ բոլորը հաշվի առնելով։`);
+  })().catch((err) => log.warn('duplicate cleanup failed', { err: String(err) }));
+  return pending?.images || [];
+}
 const running = new Set();
 
 function schedule(conversationId, meta, images) {
@@ -123,8 +149,11 @@ async function handleEvent(ev) {
   if (!firstTime(ev.id)) return;
 
   const conv = ev.conversation || {};
-  const conversationId = conv.id;
+  let conversationId = conv.id;
   if (!conversationId) return;
+  // Events of a conversation we folded into another one belong to the kept conversation.
+  const redirected = redirects.has(conversationId);
+  if (redirected) conversationId = redirects.get(conversationId);
 
   const inboxId = Number(conv.inbox_id || ev.inbox?.id);
   if (config.allowedInboxIds.length && !config.allowedInboxIds.includes(inboxId)) return;
@@ -164,6 +193,26 @@ async function handleEvent(ev) {
       chatwoot.openForHumans(conversationId).catch((err) => log.warn('open failed', { err: String(err) }));
     }
     return log.info('skip: not a test contact', { conversationId, contactId });
+  }
+
+  // Duplicate conversation for the same burst of messages → keep the newer one.
+  let movedImages = [];
+  let merged = redirected;
+  if (isMeta && contactId && !redirected) {
+    const key = `${inboxId}:${contactId}`;
+    const prev = freshByContact.get(key);
+    const fresh = store.load(conversationId).history.length === 0;
+    if (fresh && prev && prev.id !== conversationId && Date.now() - prev.at < DUP_WINDOW_MS) {
+      const keepId = Math.max(prev.id, conversationId);
+      const dupId = Math.min(prev.id, conversationId);
+      movedImages = mergeDuplicate(dupId, keepId);
+      conversationId = keepId;
+      merged = true;
+      freshByContact.delete(key);
+    } else if (fresh) {
+      freshByContact.set(key, { id: conversationId, at: Date.now() });
+      if (freshByContact.size > 2000) freshByContact.delete(freshByContact.keys().next().value);
+    }
   }
 
   const attachments = ev.attachments || [];
@@ -209,7 +258,8 @@ async function handleEvent(ev) {
   store.append(conversationId, 'user', text);
   if (images.length) store.update(conversationId, { recentImages: { urls: images.slice(-3), at: Date.now() } });
 
-  if (conv.status && conv.status !== 'pending') return log.info('skip: humans own it', { conversationId, status: conv.status });
+  // (After a merge the event's own conversation status is the duplicate's; run() re-checks the kept one.)
+  if (!merged && conv.status && conv.status !== 'pending') return log.info('skip: humans own it', { conversationId, status: conv.status });
   if (store.load(conversationId).mutedUntil > Date.now()) return log.info('skip: muted', { conversationId });
   // A lone «։», "." or emoji/reaction needs no answer (it stays in history as context).
   if (!attachments.length && !storyUrl && !/[\p{L}\p{N}]/u.test(text)) return log.info('skip: no words', { conversationId });
@@ -217,7 +267,7 @@ async function handleEvent(ev) {
   schedule(
     conversationId,
     { channel: conv.channel, customerName: ev.sender?.name || conv.meta?.sender?.name, page: conv.additional_attributes?.referer },
-    images,
+    [...movedImages, ...images],
   );
 }
 
