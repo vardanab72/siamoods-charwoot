@@ -255,6 +255,19 @@ async function handleEvent(ev) {
   if (other.length) text += `${text ? '\n' : ''}[customer sent: ${other.join(', ')} — you cannot open these]`;
   if (!text) return;
 
+  // The caption lookup above can take several seconds; meanwhile this conversation may have been
+  // found to be a duplicate and folded into another one — then this message belongs there.
+  if (!merged && redirects.has(conversationId)) {
+    const pending = timers.get(conversationId);
+    if (pending) {
+      clearTimeout(pending.timer);
+      timers.delete(conversationId);
+      movedImages.push(...pending.images);
+    }
+    conversationId = redirects.get(conversationId);
+    merged = true;
+  }
+
   store.append(conversationId, 'user', text);
   if (images.length) store.update(conversationId, { recentImages: { urls: images.slice(-3), at: Date.now() } });
 

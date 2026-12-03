@@ -307,4 +307,30 @@ test('duplicate conversations from one burst are merged into the newer one', asy
   assert.match(store.load(302).history.map((h) => h.text).join('\n'), /Բարի/);
 });
 
+test('duplicate merge still works when the first chat\'s caption lookup is slow', async () => {
+  const servers = process._getActiveHandles().filter((h) => h.constructor?.name === 'Server');
+  const server = servers.find((s) => s.address && s.address());
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = async (url, opts) => {
+    if (String(url).includes('ig-caption')) await wait(250); // n8n paging back through posts
+    return realFetch(url, opts);
+  };
+  try {
+    const base = { message_type: 'incoming', private: false, sender: { type: 'contact', id: 5325 }, account: { id: 2 } };
+    await post(server, { ...base, event: 'message_created', id: 7101, content: '',
+      attachments: [{ file_type: 'ig_reel', content_type: 'text/html', data_url: 'https://www.instagram.com/reel/DfKb_nJMX_H/' }],
+      conversation: { id: 401, status: 'pending', channel: 'Channel::Instagram', inbox_id: 2 } });
+    await wait(30);
+    await post(server, { ...base, event: 'message_created', id: 7102, content: 'Բարև ձեզ կասեք արժեքը՞',
+      conversation: { id: 402, status: 'pending', channel: 'Channel::Instagram', inbox_id: 2 } });
+    await wait(500);
+    const text = store.load(402).history.map((h) => h.text).join('\n');
+    assert.match(text, /կասեք արժեքը/);
+    assert.match(text, /shared an Instagram reel/);
+    assert.equal(store.load(401).history.length, 0);
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+});
+
 test('exit', () => { setTimeout(() => process.exit(0), 50); });
