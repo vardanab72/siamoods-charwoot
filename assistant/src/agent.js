@@ -290,15 +290,15 @@ async function runTool(tu, { seenProducts, outcome, isWebsite }) {
       const pages = Math.max(1, Math.ceil(all.length / PER_SHEET));
       const page = Math.min(Math.max(Number(input.page) || 1, 1), pages);
       const items = all.slice((page - 1) * PER_SHEET, page * PER_SHEET);
-      if (!items.length) return { total_in_stock: 0, note: 'Nothing in stock for these filters.' };
+      if (!items.length) return { total: 0, note: input.include_out_of_stock ? 'No products for these filters.' : 'Nothing in stock for these filters.' };
       items.forEach((p) => seenProducts.set(p.url, p));
       const sheet = await buildSheet(items);
       const list = items
-        .map((p, i) => `${i + 1}. ${p.code} — ${p.discount_price_amd || p.price_amd} AMD — ${p.url}`)
+        .map((p, i) => `${i + 1}. ${p.code} — ${p.discount_price_amd || p.price_amd} AMD${p.available === 0 || p.in_stock === false ? ' — SOLD OUT' : ''} — ${p.url}`)
         .join('\n');
       return {
         __content: [
-          { type: 'text', text: `Sheet ${page} of ${pages} (${all.length} in-stock products, newest first). Tiles are numbered:` },
+          { type: 'text', text: `Sheet ${page} of ${pages} (${all.length} ${input.include_out_of_stock ? 'products incl. sold-out' : 'in-stock products'}, newest first). Tiles are numbered:` },
           { type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: sheet.toString('base64') } },
           { type: 'text', text: `${list}\n\nCompare carefully with the customer's picture. If no tile matches and page < ${pages}, look at the next sheet. Confirm a likely match with get_product / look_at_products.` },
         ],
@@ -338,12 +338,31 @@ function formatPrice(p) {
 }
 
 // Sends the outcome to Chatwoot.
-export async function deliver(conversationId, outcome) {
-  // The model may decide a closing "ok/thanks" needs no further answer.
-  if (/^\[no reply\]$/i.test((outcome.text || '').trim())) {
-    outcome.text = '';
-    if (!outcome.cards?.length) store.append(conversationId, 'assistant', '[no reply needed]');
+// Text kept from several tool rounds can repeat itself ("…կպատասխանի։" twice). Drop repeated paragraphs
+// and a second "consultant will reply" announcement.
+export function tidyText(text) {
+  const norm = (t) => t.toLowerCase().replace(/[\s.,։՝«»!?🤍😊]+/g, ' ').trim();
+  const out = [];
+  const seen = new Set();
+  let consultantSaid = false;
+  for (const para of text.split(/\n{2,}/)) {
+    const n = norm(para);
+    if (!n || seen.has(n)) continue;
+    if (n.length > 20 && [...seen].some((m) => m.includes(n))) continue; // a shorter copy of an earlier paragraph
+    const aboutConsultant = /խորհրդատու|консультант|consultant/i.test(para) && /պատասխան|կմիան|ответ|присоедин|repl|join/i.test(para);
+    if (aboutConsultant && consultantSaid && para.length < 220) continue;
+    if (aboutConsultant) consultantSaid = true;
+    seen.add(n);
+    out.push(para);
   }
+  return out.join('\n\n');
+}
+
+export async function deliver(conversationId, outcome) {
+  // The model may decide a closing "ok/thanks" needs no further answer — the marker must never reach the customer.
+  const hadNoReply = /\[no reply\]/i.test(outcome.text || '');
+  outcome.text = tidyText((outcome.text || '').replace(/\s*\[no reply\]\s*/gi, '\n').trim());
+  if (hadNoReply && !outcome.text && !outcome.cards?.length) store.append(conversationId, 'assistant', '[no reply needed]');
   if (outcome.text) {
     await chatwoot.sendText(conversationId, outcome.text);
     store.append(conversationId, 'assistant', outcome.text);

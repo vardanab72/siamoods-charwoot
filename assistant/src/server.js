@@ -184,6 +184,10 @@ async function handleEvent(ev) {
     return;
   }
   if (ev.message_type !== 'incoming') return;
+  // "This message was deleted" — nothing to answer.
+  if (ev.content_attributes?.deleted || /^This message was deleted$/i.test((ev.content || '').trim())) {
+    return log.info('skip: deleted message', { conversationId });
+  }
 
   // Test mode: only answer the listed contacts; everyone else goes straight to humans.
   const contactId = Number(ev.sender?.id || conv.meta?.sender?.id || conv.contact_inbox?.contact_id);

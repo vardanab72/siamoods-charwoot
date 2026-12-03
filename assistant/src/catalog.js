@@ -161,7 +161,8 @@ export async function searchProducts(input) {
 const listCache = new Map();
 export async function listAllProducts(input) {
   const lang = normLang(input.lang);
-  const params = { lang, type: input.type_ids, stone: input.stone_ids, filter: input.collection_ids, balance: 1, sort_by: SORTS.newest };
+  const params = { lang, type: input.type_ids, stone: input.stone_ids, filter: input.collection_ids, sort_by: SORTS.newest };
+  if (!input.include_out_of_stock) params.balance = 1;
   const key = JSON.stringify(params);
   const hit = listCache.get(key);
   if (hit && Date.now() - hit.at < 30 * 60 * 1000) return hit.products;
