@@ -9,6 +9,7 @@ import { log } from './log.js';
 import * as store from './store.js';
 import { respond, deliver, handOff } from './agent.js';
 import { chatwoot } from './chatwoot.js';
+import * as usage from './usage.js';
 
 const SHARED_MEDIA = new Set(['ig_post', 'ig_reel', 'ig_story', 'share']);
 
@@ -308,7 +309,9 @@ export function validSignature(headers, body, now = Date.now()) {
 const server = http.createServer((req, res) => {
   if (req.method === 'GET' && req.url === '/health') {
     res.writeHead(200, { 'Content-Type': 'application/json' });
-    return res.end(JSON.stringify({ ok: true, model: config.model }));
+    const u = usage.summary();
+    const spend = Object.fromEntries(Object.entries(u.byModel).map(([m, v]) => [m, { usd: Math.round(v.usd * 100) / 100, calls: v.calls }]));
+    return res.end(JSON.stringify({ ok: true, model: config.model, strongModel: config.strongModel, strongBudgetUsd: config.strongMonthlyBudgetUsd, month: u.month, spend }));
   }
   if (req.method === 'POST' && req.url === '/webhook') {
     let body = '';

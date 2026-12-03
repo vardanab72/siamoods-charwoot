@@ -14,6 +14,10 @@ export const config = {
 
   anthropicApiKey: required('ANTHROPIC_API_KEY'),
   model: process.env.ANTHROPIC_MODEL || 'claude-sonnet-5-5',
+  // Stronger model only for turns with pictures (customer photos, shared posts/reels/stories),
+  // capped per month; above the cap those turns use `model` too.
+  strongModel: (process.env.ANTHROPIC_MODEL_STRONG ?? 'claude-opus-5-5').trim(),
+  strongMonthlyBudgetUsd: Number(process.env.STRONG_MONTHLY_BUDGET_USD || 25),
   maxTokens: Number(process.env.MAX_TOKENS || 1200),
   maxToolRounds: Number(process.env.MAX_TOOL_ROUNDS || 9),
 

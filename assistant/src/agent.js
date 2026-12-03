@@ -1,3 +1,4 @@
+import * as usage from './usage.js';
 import Anthropic from '@anthropic-ai/sdk';
 import { config } from './config.js';
 import { buildSystemPrompt, TOOLS, ALLOWED_LABELS } from './prompt.js';
@@ -164,15 +165,24 @@ export async function respond({ conversationId, channel, customerName, page, ima
 
   const isWebsite = channelName(channel) === 'WEBSITE';
 
+  // Pictures to identify → the stronger model (within its monthly budget); everything else → the regular one.
+  const lastUser = [...state.history].reverse().find((h) => h.role === 'user')?.text || '';
+  const needsEyes = urls.length > 0 || /\[customer (sent \d+ photo|shared |replied to our Facebook story)/.test(lastUser);
+  const model =
+    needsEyes && config.strongModel && usage.spent(config.strongModel) < config.strongMonthlyBudgetUsd
+      ? config.strongModel
+      : config.model;
+
   const keptTexts = [];
   for (let round = 0; round <= config.maxToolRounds; round++) {
     const res = await anthropic.messages.create({
-      model: config.model,
+      model,
       max_tokens: config.maxTokens,
       system,
       tools: TOOLS,
       messages,
     });
+    usage.add(model, res.usage);
 
     const texts = res.content.filter((b) => b.type === 'text').map((b) => b.text.trim()).filter(Boolean);
     const toolUses = res.content.filter((b) => b.type === 'tool_use');
@@ -187,6 +197,7 @@ export async function respond({ conversationId, channel, customerName, page, ima
 
     log.info('ai round', {
       round,
+      model,
       stop: res.stop_reason,
       textChars: texts.join('').length,
       tools: toolUses.map((t) => `${t.name}(${JSON.stringify(t.input).slice(0, 160)})`),
@@ -215,13 +226,14 @@ export async function respond({ conversationId, channel, customerName, page, ima
   if (!outcome.text) {
     messages.push({ role: 'user', content: '[system] Write your reply to the customer now (text only, no tools).' });
     const res = await anthropic.messages.create({
-      model: config.model,
+      model,
       max_tokens: config.maxTokens,
       system,
       tools: TOOLS,
       tool_choice: { type: 'none' },
       messages: fixAlternation(messages),
     });
+    usage.add(model, res.usage);
     outcome.text = res.content.filter((b) => b.type === 'text').map((b) => b.text.trim()).filter(Boolean).join('\n\n');
     log.info('ai fallback text', { textChars: outcome.text.length });
   }
