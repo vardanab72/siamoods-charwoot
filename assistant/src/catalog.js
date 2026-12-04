@@ -126,6 +126,52 @@ export async function storeLink(input = {}) {
   return { url: `${config.siteBaseUrl}${prefix}${path}${q.length ? `?${q.join('&')}` : ''}` };
 }
 
+// ---- Replace a bare catalog link with the category page of the pieces in the same message ----
+// Product slugs look like artsathya-<kind>-<code>; <kind> → the Armenian category slug.
+const KIND_TO_CATEGORY = {
+  matani: 'mataniner',
+  akandjogher: 'akandjogher',
+  vznots: 'vznotcner',
+  vznotc: 'vznotcner',
+  vznutc: 'vznotcner',
+  aparandjan: 'aparandjanner',
+  kakhazard: 'kakhazarder',
+  shghtha: 'shghthaner',
+  krtsqazard: 'krtsqazarder',
+};
+const WORD_TO_CATEGORY = [
+  [/մատանի|\bmatani|\brings?\b|кольц/i, 'mataniner'],
+  [/ականջօղ|օղեր|akanjox|earring|серьг/i, 'akandjogher'],
+  [/վզնոց|vznoc|necklace|колье/i, 'vznotcner'],
+  [/ապարանջան|թևնոց|bracelet|браслет/i, 'aparandjanner'],
+  [/կախազարդ|pendant|подвеск/i, 'kakhazarder'],
+  [/շղթա|chain|цепоч/i, 'shghthaner'],
+  [/կրծքազարդ|բրոշ|brooch|брош/i, 'krtsqazarder'],
+];
+
+export async function fixStoreLinks(text) {
+  const bare = /https:\/\/siamoods\.com(\/(?:en|ru))?\/store(?![\w/?])/g;
+  if (!bare.test(text)) return text;
+  const counts = {};
+  for (const m of text.matchAll(/\/product\/artsathya-([a-z]+)-/g)) {
+    const cat = KIND_TO_CATEGORY[m[1]];
+    if (cat) counts[cat] = (counts[cat] || 0) + 1;
+  }
+  let hyCat = Object.entries(counts).sort((a, b) => b[1] - a[1])[0]?.[0];
+  if (!hyCat) hyCat = WORD_TO_CATEGORY.find(([re]) => re.test(text))?.[1];
+  if (!hyCat) return text;
+  let tax = null;
+  try {
+    tax = await getTaxonomy();
+  } catch {}
+  const id = tax?.hy?.types.find((t) => t.slug === hyCat)?.id;
+  return text.replace(bare, (all, prefix) => {
+    const lang = prefix ? prefix.slice(1) : 'hy';
+    const slug = lang === 'hy' ? hyCat : tax?.[lang]?.types.find((t) => t.id === id)?.slug;
+    return slug ? `${config.siteBaseUrl}${prefix || ''}/store/${slug}` : all;
+  });
+}
+
 // ---- Store stock (Haysell, nightly, via SiaMoods Hub) ----
 export async function storeStock(input = {}) {
   if (!config.storeStockToken) return { error: 'Store stock is not available right now.' };

@@ -2,7 +2,7 @@ import * as usage from './usage.js';
 import Anthropic from '@anthropic-ai/sdk';
 import { config } from './config.js';
 import { buildSystemPrompt, TOOLS, ALLOWED_LABELS } from './prompt.js';
-import { searchProducts, getProduct, getMatchingSets, taxonomyText, listAllProducts, storeLink, storeStock } from './catalog.js';
+import { searchProducts, getProduct, getMatchingSets, taxonomyText, listAllProducts, storeLink, storeStock, fixStoreLinks } from './catalog.js';
 import { buildSheet, PER_SHEET } from './contactsheet.js';
 import { chatwoot } from './chatwoot.js';
 import * as store from './store.js';
@@ -374,6 +374,7 @@ export async function deliver(conversationId, outcome) {
   // The model may decide a closing "ok/thanks" needs no further answer — the marker must never reach the customer.
   const hadNoReply = /\[no reply\]/i.test(outcome.text || '');
   outcome.text = tidyText((outcome.text || '').replace(/\s*\[no reply\]\s*/gi, '\n').trim());
+  outcome.text = await fixStoreLinks(outcome.text).catch(() => outcome.text);
   if (hadNoReply && !outcome.text && !outcome.cards?.length) store.append(conversationId, 'assistant', '[no reply needed]');
   if (outcome.text) {
     await chatwoot.sendText(conversationId, outcome.text);
