@@ -333,4 +333,20 @@ test('duplicate merge still works when the first chat\'s caption lookup is slow'
   }
 });
 
+test('a lone «.» after our question is treated as waiting, otherwise ignored', async () => {
+  const servers = process._getActiveHandles().filter((h) => h.constructor?.name === 'Server');
+  const server = servers.find((s) => s.address && s.address());
+  store.append(501, 'user', 'Arcatya mex ox uneq?');
+  store.append(501, 'assistant', 'Մեծ օղեր նկատի ունե՞ք, թե՞ մեխիկով ականջօղեր։');
+  await post(server, { event: 'message_created', id: 7201, message_type: 'incoming', private: false, content: '.',
+    sender: { type: 'contact', id: 5457 }, conversation: { id: 501, status: 'pending', channel: 'Channel::Instagram', inbox_id: 2 }, account: { id: 2 } });
+  await wait(100);
+  assert.match(store.load(501).history.at(-1).text, /waiting for an answer/);
+  store.append(502, 'assistant', 'Խնդրեմ 🤍');
+  await post(server, { event: 'message_created', id: 7202, message_type: 'incoming', private: false, content: '։',
+    sender: { type: 'contact', id: 5458 }, conversation: { id: 502, status: 'pending', channel: 'Channel::Instagram', inbox_id: 2 }, account: { id: 2 } });
+  await wait(100);
+  assert.equal(store.load(502).history.at(-1).text, '։');
+});
+
 test('exit', () => { setTimeout(() => process.exit(0), 50); });

@@ -273,6 +273,12 @@ async function handleEvent(ev) {
     merged = true;
   }
 
+  // A lone «.» / «?» right after OUR question means "well?" — the customer is waiting for an answer.
+  const noWords = !attachments.length && !storyUrl && !/[\p{L}\p{N}]/u.test(text);
+  const prevMsg = store.load(conversationId).history.at(-1);
+  const nudge = noWords && prevMsg?.role === 'assistant' && /[?՞]/.test(prevMsg.text || '');
+  if (nudge) text = `${text} [customer sent only this sign after your question — they are waiting for an answer]`;
+
   store.append(conversationId, 'user', text);
   if (images.length) store.update(conversationId, { recentImages: { urls: images.slice(-3), at: Date.now() } });
 
@@ -280,7 +286,7 @@ async function handleEvent(ev) {
   if (!merged && conv.status && conv.status !== 'pending') return log.info('skip: humans own it', { conversationId, status: conv.status });
   if (store.load(conversationId).mutedUntil > Date.now()) return log.info('skip: muted', { conversationId });
   // A lone «։», "." or emoji/reaction needs no answer (it stays in history as context).
-  if (!attachments.length && !storyUrl && !/[\p{L}\p{N}]/u.test(text)) return log.info('skip: no words', { conversationId });
+  if (noWords && !nudge) return log.info('skip: no words', { conversationId });
 
   schedule(
     conversationId,
