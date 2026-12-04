@@ -37,7 +37,12 @@ export async function getTaxonomy() {
   for (const lang of LANGS) {
     const data = await getJson('/store-data', { lang });
     result[lang] = {
-      types: (data.types || []).map((t) => ({ id: t.id, name: t.name })),
+      types: (data.types || []).map((t) => ({
+        id: t.id,
+        name: t.name,
+        slug: t.slug,
+        subTypes: (t.subTypes || []).map((st) => ({ id: st.id, name: st.name, slug: st.slug })),
+      })),
       stones: (data.stones || []).map((t) => ({ id: t.id, name: t.name })),
       collections: (data.collections || []).map((t) => ({ id: t.id, name: t.name })),
     };
@@ -58,9 +63,23 @@ export async function taxonomyText() {
         return `${item.id}: ${item.name} / ${en || '-'} / ${ru || '-'}`;
       })
       .join('\n');
+  const subLines = t.hy.types
+    .filter((ty) => ty.subTypes?.length)
+    .map((ty) => {
+      const subs = ty.subTypes.map((st) => {
+        const en = t.en.types.find((x) => x.id === ty.id)?.subTypes?.find((x) => x.id === st.id)?.name;
+        const ru = t.ru.types.find((x) => x.id === ty.id)?.subTypes?.find((x) => x.id === st.id)?.name;
+        return `${st.id}: ${st.name} / ${en || '-'} / ${ru || '-'}`;
+      });
+      return `${ty.name} (${ty.id}) → ${subs.join('; ')}`;
+    })
+    .join('\n');
   return [
     'PRODUCT TYPES (id: hy / en / ru):',
     line('types'),
+    '',
+    'SUB-TYPES (for store_filter_link sub_type_ids):',
+    subLines,
     '',
     'STONES / MATERIALS (id: hy / en / ru):',
     line('stones'),
@@ -72,12 +91,30 @@ export async function taxonomyText() {
 
 // ---- Filtered catalog link (same URL the website's own filters produce) ----
 // e.g. https://siamoods.com/store?type=27453,27454&stone=27473&filter=26810&min_price=4900&max_price=16700&balance=1
-export function storeLink(input = {}) {
+// One product type (and optionally one of its sub-types) gets the site's category page:
+// /store/krtsqazarder (brooches), /ru/store/broshi, /store/akandjogher/mekhik (stud earrings).
+export async function storeLink(input = {}) {
   const l = LANGS.includes(input.lang) ? input.lang : 'hy';
   const prefix = l === 'hy' ? '' : `/${l}`;
   const ids = (a) => (Array.isArray(a) ? a.map(Number).filter(Number.isInteger) : []);
+  const typeIds = ids(input.type_ids);
+  const subIds = ids(input.sub_type_ids);
+  let path = '/store';
   const q = [];
-  if (ids(input.type_ids).length) q.push(`type=${ids(input.type_ids).join('%2C')}`);
+  let tax = null;
+  try {
+    tax = await getTaxonomy();
+  } catch {}
+  const type = typeIds.length === 1 && tax?.[l]?.types.find((t) => t.id === typeIds[0]);
+  if (type?.slug) {
+    path += `/${type.slug}`;
+    const sub = subIds.length === 1 && type.subTypes?.find((st) => st.id === subIds[0]);
+    if (sub?.slug) path += `/${sub.slug}`;
+    else if (subIds.length) q.push(`sub_type=${subIds.join('%2C')}`);
+  } else {
+    if (typeIds.length) q.push(`type=${typeIds.join('%2C')}`);
+    if (subIds.length) q.push(`sub_type=${subIds.join('%2C')}`);
+  }
   if (ids(input.stone_ids).length) q.push(`stone=${ids(input.stone_ids).join('%2C')}`);
   if (ids(input.collection_ids).length) q.push(`filter=${ids(input.collection_ids).join('%2C')}`);
   if (input.min_price != null || input.max_price != null) {
@@ -86,7 +123,7 @@ export function storeLink(input = {}) {
   }
   if (input.discounted_only) q.push('discount=1');
   if (input.in_stock_only !== false) q.push('balance=1');
-  return { url: `${config.siteBaseUrl}${prefix}/store${q.length ? `?${q.join('&')}` : ''}` };
+  return { url: `${config.siteBaseUrl}${prefix}${path}${q.length ? `?${q.join('&')}` : ''}` };
 }
 
 // ---- Store stock (Haysell, nightly, via SiaMoods Hub) ----
